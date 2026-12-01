@@ -1449,6 +1449,8 @@ class ClipboardManager:
             self.header, text="● CAPTURING", font=self._mono(11, True), text_color=T.GO
         )
         self.status_label.pack(side="right")
+        self._blink_on = False
+        self._blink_status()
 
         ctk.CTkFrame(
             self.main_container, height=1, fg_color=T.LINE, corner_radius=0
@@ -1673,6 +1675,16 @@ class ClipboardManager:
     # ------------------------------------------------------------------
     # Persistence
     # ------------------------------------------------------------------
+
+    def _blink_status(self):
+        """Toggle the capture dot every 450 ms, giving a 1.0 s blink cycle."""
+        self._blink_on = not self._blink_on
+        dot = "●" if self._blink_on else " "
+        try:
+            self.status_label.configure(text=f"{dot} CAPTURING")
+        except Exception:
+            return  # label gone, e.g. the window is closing
+        self.window.after(500, self._blink_status)
 
     def load_history(self):
         if not self.history_file.exists():
@@ -2744,6 +2756,7 @@ class ClipboardManager:
         for widget in self.preview_frame.winfo_children():
             widget.destroy()
 
+        self._scroll_preview_top()
         selected = [(i, rec) for i, rec in enumerate(self.items) if rec["id"] in self.selected_ids]
 
         if not selected:
@@ -2932,11 +2945,21 @@ class ClipboardManager:
                 pass
             self._open_job = None
         panel, self._player = self._player, None
+        self._scroll_preview_top()
         if panel is not None:
             try:
                 panel.destroy()
             except Exception:
                 pass
+
+    def _scroll_preview_top(self):
+        """Return the preview to the top so a new selection starts there."""
+        def reset():
+            try:
+                self.preview_frame._parent_canvas.yview_moveto(0)
+            except Exception:
+                pass
+        self.window.after_idle(reset)
 
     def _sync_player(self):
         """Close the inline player when its file is no longer in history."""

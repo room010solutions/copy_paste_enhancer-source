@@ -1,11 +1,22 @@
 #define MyAppName "Clipboard Manager Pro"
-#define MyAppVersion "2.2.010"
+#include "version.iss"
 #define MyAppPublisher "Room 010 Solutions"
 #define MyAppExeName "ClipboardManagerPro.exe"
 
+; Set by the workflow with /DTargetArch=x64 or /DTargetArch=x86.
+; Defaults to x64 when compiled by hand.
+#ifndef TargetArch
+  #define TargetArch "x64"
+#endif
+#if TargetArch == "x86"
+  #define ArchSuffix "-x86"
+#else
+  #define ArchSuffix ""
+#endif
+
 [Setup]
-; Application GUID
-AppId={{7680b0dc-b7e2-4436-a14b-5e9b6a729d65}
+; Application GUID - keep your existing value, do not regenerate
+AppId={{7680b0dc-b7e2-4436-a14b-5e9b6a729d65}}
 
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
@@ -17,8 +28,11 @@ DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 
+; x64 installer runs only on 64-bit Windows; x86 runs on 32-bit and 64-bit
+ArchitecturesAllowed={#TargetArch}compatible
+
 OutputDir=installer_output
-OutputBaseFilename=ClipboardManagerPro-Setup-{#MyAppVersion}
+OutputBaseFilename=ClipboardManagerPro-Setup-{#MyAppVersion}{#ArchSuffix}
 
 Compression=lzma2
 SolidCompression=yes

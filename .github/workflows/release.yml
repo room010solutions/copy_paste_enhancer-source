@@ -53,6 +53,12 @@ jobs:
       - name: Install Inno Setup
         run: choco install innosetup -y
 
+      - name: Generate version.iss from version.py
+        shell: bash
+        run: |
+          VER=$(python -c "import version; print(version.__version__)")
+          echo "#define MyAppVersion \"${VER}\"" > version.iss
+
       - name: Build installer
         shell: cmd
         run: '"C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DTargetArch=${{ matrix.arch }} installer.iss'
@@ -63,10 +69,11 @@ jobs:
           mkdir -p out
           if [ "${{ matrix.arch }}" = "x64" ]; then
             cp dist/ClipboardManagerPro.exe out/ClipboardManagerPro-win64.exe
+            cp installer_output/*.exe "out/ClipboardManagerPro-Setup-${APP_VERSION}.exe"
           else
             cp dist/ClipboardManagerPro.exe out/ClipboardManagerPro-win32.exe
+            cp installer_output/*.exe "out/ClipboardManagerPro-Setup-${APP_VERSION}-x86.exe"
           fi
-          cp installer_output/*.exe out/
 
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
