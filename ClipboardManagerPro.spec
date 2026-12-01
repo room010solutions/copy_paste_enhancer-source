@@ -1,47 +1,53 @@
 # -*- mode: python ; coding: utf-8 -*-
-from PyInstaller.utils.hooks import collect_data_files
+from PyInstaller.utils.hooks import collect_data_files, collect_all
 
-block_cipher = None
+# customtkinter and tkinterdnd2 ship theme and DLL files that PyInstaller
+# doesn't detect automatically.
+ctk_datas = collect_data_files("customtkinter")
+dnd_datas = collect_data_files("tkinterdnd2")
 
-# customtkinter ships theme/asset JSON files that PyInstaller won't find
-# automatically — collect_data_files pulls them in explicitly.
-datas = collect_data_files("customtkinter") + collect_data_files("tkinterdnd2")
+# ffpyplayer loads FFmpeg and SDL DLLs at runtime, so collect everything it
+# ships. This matches the --collect-all flag used on macOS and Linux.
+ffpy_datas, ffpy_binaries, ffpy_hidden = collect_all("ffpyplayer")
 
 a = Analysis(
-    ['copy_paste_02.py'],       # rename here if you rename your main script
+    ['copy_paste_02.py'],
     pathex=[],
-    binaries=[],
-    datas=datas,
-    hiddenimports=['win32clipboard', 'win32con'],
+    binaries=ffpy_binaries,
+    datas=ctk_datas + dnd_datas + ffpy_datas + [
+        # Read at runtime by resource_path() for the title bar and window icon
+        ('app_icon.ico', '.'),
+    ],
+    hiddenimports=[
+        'win32clipboard', 'win32con', 'pywintypes', 'pythoncom',
+    ] + ffpy_hidden,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
     excludes=[],
     noarchive=False,
-    cipher=block_cipher,
 )
 
-pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
+pyz = PYZ(a.pure)
 
 exe = EXE(
     pyz,
     a.scripts,
     a.binaries,
-    a.zipfiles,
     a.datas,
     [],
     name='ClipboardManagerPro',
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
-    upx=True,
+    upx=False,                  # UPX can corrupt FFmpeg/SDL/TkDnD DLLs and triggers AV flags
     upx_exclude=[],
     runtime_tmpdir=None,
-    console=False,              # windowed app — no console popup
+    console=False,              # windowed app, no console popup
     disable_windowed_traceback=False,
     argv_emulation=False,
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    icon='app_icon.ico',        # remove this line if you don't have an icon
+    icon='app_icon.ico',        # taskbar and Explorer icon for the exe
 )

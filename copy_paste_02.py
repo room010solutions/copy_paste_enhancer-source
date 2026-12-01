@@ -1,8 +1,8 @@
-import customtkinter as ctk
 import pyperclip
 import threading
 import time
 import os
+import sys
 import json
 import random
 import platform
@@ -10,12 +10,19 @@ import hashlib
 import io
 import queue
 import tkinter as tk
+import customtkinter as ctk
 import struct
 import uuid
 from datetime import datetime
 from PIL import Image, ImageGrab, ImageTk
 from pathlib import Path
 from tkinterdnd2 import TkinterDnD, DND_FILES, DND_TEXT, COPY
+
+
+def resource_path(name):
+    """Path to a bundled file, both from source and inside a PyInstaller exe."""
+    base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(base, name)
 
 # Auto-updater is optional — if requests isn't installed or the module
 # is missing, the app still runs, it just can't check for updates.
@@ -300,6 +307,7 @@ class MediaPlayerPanel(ctk.CTkFrame):
     STAGE_HEIGHT = 190
     SEEK_STEP = 5.0
     VOLUME_BOOST_COLOR = "#E8A23A"  # slider past 100%
+    BASS_BOOST_DB = 0.4             # low-shelf lift at 120 Hz; ~5% more bass
 
     def __init__(self, parent, app, path, start_pos=0.0, paused=False, muted=True, fullscreen=False):
         super().__init__(
@@ -491,7 +499,19 @@ class MediaPlayerPanel(ctk.CTkFrame):
             # Fixed 2x gain in the FFmpeg chain. set_volume() only reaches 1.0, so
             # the slider's 0-200% maps onto set_volume's 0-1 (see _apply_audio_state).
             # Float keeps the x2 headroom until the final 16-bit output.
-            opts['af'] = "aformat=sample_fmts=flt,volume=2.0"
+            # Float keeps headroom. Order matters:
+            #   highpass  - removes sub-35 Hz rumble that drives cone excursion
+            #   equalizer - trims 60 Hz bass so high volume doesn't overload the cone
+            #   volume=2  - the fixed boost behind the 0-200% slider
+            #   alimiter  - holds peaks at about -1 dBFS so the boost can't clip
+            opts['af'] = (
+                "aformat=sample_fmts=flt,"
+                "highpass=f=35,"
+                "equalizer=f=60:width_type=o:width=1:g=-3,"
+                f"bass=g={self.BASS_BOOST_DB}:f=120:w=0.7,"
+                "volume=2.0,"
+                "alimiter=limit=0.89:attack=5:release=50"
+            )
             self.player = MediaPlayer(self.path, ff_opts=opts)
             # set_volume() and get_pts() crash natively if called while the
             # streams are still opening, so they wait until this time
@@ -590,7 +610,7 @@ class MediaPlayerPanel(ctk.CTkFrame):
             self.app.show_toast(
                 "Above 100% is software boost: it can distort & may damage "
                 "speakers.", "orange",
-                duration=2500
+                duration=4500
             )
         self.app._boost_active = boosted
         if self.muted and self.app.player_volume > 0:
@@ -896,6 +916,7 @@ class ClipboardManager:
 
         # Main window
         self.window = DnDCTk()
+        self.window.iconbitmap(resource_path("app_icon.ico"))
         self.window.title("Clipboard Manager Pro")
         self.window.geometry("800x700")
         self.window.minsize(780, 640)
@@ -954,7 +975,7 @@ class ClipboardManager:
         self._player = None
         self._fs_window = None
         self._fs_panel = None
-        self.player_volume = 1.0   # 0.0–2.0 (0–200%), remembered across files and fullscreen
+        self.player_volume = 0.44  # 0.0–2.0 (0–200%), 44% at launch, remembered across files and fullscreen
         self._boost_active = False # True while the slider sits above 100%
         self._open_job = None      # pending deferred player build (see _defer_player)
 
@@ -1605,7 +1626,8 @@ class ClipboardManager:
 
         # Selection buttons row
         self.button_frame = ctk.CTkFrame(self.main_container, fg_color="transparent")
-        self.button_frame.pack(pady=(10, 4), padx=10, fill="x")
+        self.button_frame.pack(side="bottom", pady=(10, 4), padx=10, fill="x",
+                               before=self.content_frame)
 
         self.select_all_button = self._btn(
             self.button_frame, "SELECT ALL", self.select_all_items, width=96
