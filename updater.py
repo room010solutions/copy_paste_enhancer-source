@@ -3,19 +3,16 @@ updater.py — GitHub-Releases-based auto-updater for ClipboardManagerPro.
 
 Flow:
     1. Read the running app's version from version.py.
-    2. Ask GitHub's public Releases API for the latest published release
-       of the configured repo.
-    3. If it's newer than the running version, prompt the user, download
-       the installer asset attached to that release, launch it, and exit
-       so the installer can overwrite the running exe.
+    2. Ask the GitHub REST API for the latest published release.
+    3. If it's newer than the running version, prompt the user, download the
+       matching installer asset, launch it, and exit so the installer can
+       overwrite the running exe.
 
-All network work happens on background threads; every Tkinter call
-(messagebox, launching the installer) is marshaled back onto the main
-thread via window.after(), since Tkinter itself is not thread-safe.
+Network work runs on background threads. Tkinter calls are marshaled back to
+the main thread with window.after(), since Tkinter isn't thread-safe.
 
-Silent checks (app startup) never show a dialog unless an update is
-actually found. Manual checks (a "Check for Updates" button) always show
-a result, including "you're up to date" and network errors.
+Silent checks (startup) show a dialog only when an update is found. Manual
+checks always show a result, including the reason a check failed.
 """
 
 import os
@@ -29,49 +26,78 @@ import requests
 
 from version import __version__ as CURRENT_VERSION
 
-# Substring used to find the installer asset among a release's files.
-# Matches the OutputBaseFilename pattern in installer.iss below.
-INSTALLER_ASSET_HINT = "Setup"
-
-API_URL = f"https://github.com/room010solutions/copy_paste_enhancer-source/releases/latest"
+REPO = "room010solutions/copy_paste_enhancer-source"
+# The REST API returns JSON. The github.com/.../releases/latest page is HTML.
+API_URL = f"https://api.github.com/repos/{REPO}/releases/latest"
+RELEASES_PAGE = f"https://github.com/{REPO}/releases"
 REQUEST_TIMEOUT = 6
+USER_AGENT = "ClipboardManagerPro-updater"
 
 
 def _parse_version(v):
-    """'v1.2.3' or '1.2.3' -> (1, 2, 3) for tuple comparison."""
+    """'v2.2.010' or '2.2.010' -> (2, 2, 10) for tuple comparison."""
     v = v.strip().lstrip("vV")
     parts = re.findall(r"\d+", v)
     return tuple(int(p) for p in parts) if parts else (0,)
 
 
+def _is_64bit_os():
+    """True on 64-bit Windows, including a 32-bit process running on it."""
+    arch = os.environ.get("PROCESSOR_ARCHITEW6432") or os.environ.get("PROCESSOR_ARCHITECTURE", "")
+    return arch.upper() in ("AMD64", "ARM64")
+
+
 def _fetch_latest_release():
+    """Returns (release_json, error_text). error_text is None on success."""
     try:
         resp = requests.get(
             API_URL, timeout=REQUEST_TIMEOUT,
-            headers={"Accept": "application/vnd.github+json"}
+            headers={
+                "Accept": "application/vnd.github+json",
+                "User-Agent": USER_AGENT,
+            },
         )
-        if resp.status_code != 200:
-            return None
+    except requests.RequestException as e:
+        return None, f"network error: {e}"
+
+    if resp.status_code == 403:
+        return None, "GitHub rate limit reached, try again in about an hour"
+    if resp.status_code != 200:
+        return None, f"GitHub answered HTTP {resp.status_code}"
+
+    try:
         data = resp.json()
-        if data.get("draft") or data.get("prerelease"):
-            return None
-        return data
-    except requests.RequestException:
-        return None
+    except ValueError:
+        return None, "GitHub returned an unexpected response"
+
+    # /releases/latest already skips drafts and prereleases, but guard anyway
+    if data.get("draft") or data.get("prerelease"):
+        return None, "no stable release is published"
+    return data, None
 
 
 def _find_installer_asset(release_json):
-    for asset in release_json.get("assets", []):
-        name = asset.get("name", "")
-        if INSTALLER_ASSET_HINT.lower() in name.lower() and name.lower().endswith(".exe"):
+    """Pick the installer that matches this machine's Windows architecture."""
+    candidates = [
+        a for a in release_json.get("assets", [])
+        if "setup" in a.get("name", "").lower() and a.get("name", "").lower().endswith(".exe")
+    ]
+    if not candidates:
+        return None
+
+    want_x86 = not _is_64bit_os()
+    for asset in candidates:
+        is_x86 = asset["name"].lower().endswith("-x86.exe")
+        if is_x86 == want_x86:
             return asset
-    return None
+    # Fall back to whatever installer exists rather than offering nothing
+    return candidates[0]
 
 
 def _download_asset(asset):
     url = asset["browser_download_url"]
     dest = os.path.join(tempfile.gettempdir(), asset["name"])
-    with requests.get(url, stream=True, timeout=30) as resp:
+    with requests.get(url, stream=True, timeout=30, headers={"User-Agent": USER_AGENT}) as resp:
         resp.raise_for_status()
         with open(dest, "wb") as f:
             for chunk in resp.iter_content(chunk_size=262144):
@@ -81,23 +107,22 @@ def _download_asset(asset):
 
 
 def check_for_updates_async(window, silent=True):
-    """Kick off a background version check. Call once at startup with
-    silent=True, or from a manual 'Check for Updates' action with
-    silent=False."""
+    """Run the version check in the background. Call once at startup with
+    silent=True, or from a manual 'Check for Updates' button with silent=False."""
     def worker():
-        release = _fetch_latest_release()
-        window.after(0, lambda: _on_release_fetched(window, release, silent))
+        release, error = _fetch_latest_release()
+        window.after(0, lambda: _on_release_fetched(window, release, error, silent))
 
     threading.Thread(target=worker, daemon=True).start()
 
 
-def _on_release_fetched(window, release, silent):
+def _on_release_fetched(window, release, error, silent):
     if release is None:
         if not silent:
             messagebox.showinfo(
                 "Check for Updates",
-                "Couldn't reach GitHub to check for updates.\n"
-                "Check your internet connection and try again."
+                f"Couldn't check for updates.\n\nReason: {error}\n\n"
+                f"You can check manually at:\n{RELEASES_PAGE}"
             )
         return
 
@@ -113,8 +138,7 @@ def _on_release_fetched(window, release, silent):
             messagebox.showwarning(
                 "Check for Updates",
                 f"A new version ({latest_tag}) is available, but no installer\n"
-                "asset was found on the release. Download it manually from:\n"
-                f"https://github.com/room010solutions/copy_paste_enhancer-source/releases"
+                f"was found on the release. Download it manually from:\n{RELEASES_PAGE}"
             )
         return
 
@@ -139,8 +163,7 @@ def _download_and_install(window, asset):
             window.after(0, lambda: messagebox.showerror(
                 "Update Failed",
                 f"Couldn't download the update:\n{e}\n\n"
-                f"You can download it manually from:\n"
-                f"https://github.com/room010solutions/copy_paste_enhancer-source/releases/latest"
+                f"You can download it manually from:\n{RELEASES_PAGE}"
             ))
             return
         window.after(0, lambda: _launch_installer(installer_path))
@@ -154,7 +177,7 @@ def _launch_installer(installer_path):
     except Exception as e:
         messagebox.showerror("Update Failed", f"Couldn't launch the installer:\n{e}")
         return
-    os._exit(0)  # Hard exit so the running exe isn't locked when the installer overwrites it
+    os._exit(0)  # hard exit so the running exe isn't locked when the installer overwrites it
 
 
 if __name__ == "__main__":

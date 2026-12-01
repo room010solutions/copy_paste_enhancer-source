@@ -2225,6 +2225,43 @@ class ClipboardManager:
             return any(query in os.path.basename(n).lower() for n in self._normalize(rec["content"]))
         return query in str(rec["content"]).lower()
 
+    # Accent colour per content kind, so files are easy to tell apart at a glance
+    KIND_COLORS = {
+        "TEXT": "#7FB3FF",
+        "IMG": "#F472B6",
+        "GIF": "#FB923C",
+        "AUDIO": "#34D399",
+        "VIDEO": "#F87171",
+        "DOC": "#FACC15",
+        "FILE": "#8C8C96",
+        "MIXED": "#E5E7EB",
+    }
+
+    VIDEO_EXTENSIONS = {'.mp4', '.avi', '.mkv', '.mov', '.wmv', '.webm', '.m4v', '.mpg', '.mpeg', '.3gp'}
+
+    def _item_kind(self, item_type, paths):
+        if item_type == 'text':
+            return "TEXT"
+        kinds = set()
+        for p in paths:
+            ext = os.path.splitext(str(p))[1].lower()
+            if ext == '.gif':
+                kinds.add("GIF")
+            elif ext in self.AUDIO_EXTENSIONS:
+                kinds.add("AUDIO")
+            elif ext in self.VIDEO_EXTENSIONS:
+                kinds.add("VIDEO")
+            elif ext in {'.png', '.jpg', '.jpeg', '.bmp', '.webp', '.tif', '.tiff'}:
+                kinds.add("IMG")
+            elif ext in {'.pdf', '.doc', '.docx', '.txt', '.rtf', '.md', '.csv',
+                         '.xls', '.xlsx', '.ppt', '.pptx'}:
+                kinds.add("DOC")
+            else:
+                kinds.add("FILE")
+        if not kinds:
+            return "FILE"
+        return kinds.pop() if len(kinds) == 1 else "MIXED"
+
     def update_display(self):
         """Update the scrollable frame with clipboard items"""
         for widget in self.scrollable_frame.winfo_children():
@@ -2348,6 +2385,7 @@ class ClipboardManager:
 
         # Files that no longer exist on disk are dimmed
         is_missing = (item_type == 'file' and not valid_paths)
+        kind = self._item_kind(item_type, paths if item_type == 'file' else [])
 
         icon_label = ctk.CTkLabel(
             item_frame,
@@ -2393,7 +2431,7 @@ class ClipboardManager:
             text=display_text,
             anchor="w",
             font=self._mono(11),
-            text_color=T.DIM if is_missing else T.TEXT,
+            text_color=T.DIM if is_missing else self.KIND_COLORS[kind],
             cursor="hand2"
         )
         content_label.pack(
@@ -2497,7 +2535,7 @@ class ClipboardManager:
             command=lambda i=item_id:
                 self.delete_item(i)
         )
-        delete_button.pack(side="right", padx=(2, 8))
+        delete_button.pack(side="right", padx=(2, 8), before=content_label)
 
         # --------------------------------------------------------------
         # Copy button
@@ -2512,7 +2550,7 @@ class ClipboardManager:
             command=lambda i=item_id:
                 self.copy_item_to_clipboard(i)
         )
-        copy_button.pack(side="right", padx=4)
+        copy_button.pack(side="right", padx=4, before=content_label)
 
         # --------------------------------------------------------------
         # Pin button
@@ -2529,7 +2567,7 @@ class ClipboardManager:
             command=lambda i=item_id:
                 self.toggle_pin(i)
         )
-        pin_button.pack(side="right", padx=2)
+        pin_button.pack(side="right", padx=2, before=content_label)
 
         self._apply_row_style(item_id)
 
